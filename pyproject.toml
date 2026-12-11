@@ -22,5 +22,5 @@ asyncio_default_fixture_loop_scope = "function"
 filterwarnings = [
     # Starlette suggests the 'httpx2' package for TestClient; adding a dependency
     # needs the owner's approval, so this one notice is silenced (tests only).
-    "ignore:Using `httpx` with `starlette.testclient` is deprecated:DeprecationWarning",
+    "ignore:Using `httpx` with `starlette.testclient` is deprecated",
 ]
