@@ -63,27 +63,27 @@ def create_app(settings: Settings, engine: object | None = None, market: object 
         return engine
 
     @app.get("/health")
-    def health() -> dict:
+    async def health() -> dict:
         return {"status": "ok", "mode": settings.mode.value}
 
     r = APIRouter(dependencies=[Depends(require_token)])
 
     @r.get("/positions")
-    def positions() -> list[TradeOut]:
+    async def positions() -> list[TradeOut]:
         if engine is None:
             return []
         return [TradeOut.from_trade(t) for t in engine.open_trades()]
 
     @r.get("/trades")
-    def trades() -> list[TradeOut]:
+    async def trades() -> list[TradeOut]:
         return [TradeOut.from_trade(t) for t in om().trades()]
 
     @r.get("/pnl")
-    def pnl() -> PnlOut:
+    async def pnl() -> PnlOut:
         return PnlOut(realized=om().realized_pnl())
 
     @r.get("/status")
-    def status() -> dict:
+    async def status() -> dict:
         m = om()
         clock = getattr(m, "_clock", None)
         return {
@@ -98,7 +98,7 @@ def create_app(settings: Settings, engine: object | None = None, market: object 
         }
 
     @r.get("/market")
-    def market_snapshot(offset: int = 0) -> dict:
+    async def market_snapshot(offset: int = 0) -> dict:
         if market is None:
             raise HTTPException(status_code=503, detail="no market feed")
         return market.snapshot(offset=max(-5, min(5, offset)))

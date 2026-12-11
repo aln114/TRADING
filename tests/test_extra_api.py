@@ -2,7 +2,7 @@
 import pytest
 from fastapi.testclient import TestClient
 
-from conftest import make_deps
+from conftest import all_routes, make_deps
 from scalper.api.app import create_app
 from scalper.engine.order_manager import OrderManager
 
@@ -19,7 +19,9 @@ def api(clock, fake_quotes, master, audit):
 
 
 def test_every_route_except_health_needs_token(api):
-    for route in api.app.routes:
+    routes = all_routes(api.app)
+    assert len(routes) >= 10, "route discovery is broken"
+    for route in routes:
         path = getattr(route, "path", "")
         for method in getattr(route, "methods", set()) - {"HEAD"}:
             if path == "/health":

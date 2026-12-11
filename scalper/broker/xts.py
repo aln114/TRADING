@@ -149,10 +149,14 @@ class XtsClient:
             iid = int(q.get("ExchangeInstrumentID", instrument_id))
             ltp = q["Touchline"]["LastTradedPrice"]
             ltp = ltp if isinstance(ltp, Decimal) else Decimal(str(int(ltp)))
-            ts = self._clock()
+            received = self._clock()
+            ts = received
             upd = q["Touchline"].get("LastUpdateTime")
             if isinstance(upd, (int, Decimal)) and upd > 0:
-                ts = (XTS_EPOCH + timedelta(seconds=int(upd))).astimezone(ts.tzinfo or IST)
+                exchange_ts = (XTS_EPOCH + timedelta(seconds=int(upd))).astimezone(received.tzinfo or IST)
+                # Never later than when we received it: a wrong epoch must not make a
+                # frozen price look fresh for hours.
+                ts = min(exchange_ts, received)
         except (KeyError, IndexError, TypeError, ValueError, InvalidOperation, AttributeError):
             raise BrokerError("unexpected quote format") from None
         return Quote(instrument_id=iid, ltp=ltp, ts=ts)
@@ -172,7 +176,10 @@ class XtsClient:
         raw = await self._quotes_request([instrument_id], exchange_segment)
         if not raw:
             raise BrokerError("no quote returned")
-        return self._parse_quote(raw[0], instrument_id)
+        q = self._parse_quote(raw[0], instrument_id)
+        if q.ltp <= 0:
+            raise BrokerError("no trades yet for this instrument")
+        return q
 
     async def get_quotes(self, instrument_ids: list[int],
                          exchange_segment: int = SEGMENT_NSEFO) -> dict[int, Quote]:
@@ -182,7 +189,8 @@ class XtsClient:
         for n in range(0, len(ids), QUOTE_BATCH):
             for raw in await self._quotes_request(ids[n:n + QUOTE_BATCH], exchange_segment):
                 q = self._parse_quote(raw)
-                out[q.instrument_id] = q
+                if q.ltp > 0:  # LTP 0 means untraded: not a price
+                    out[q.instrument_id] = q
         return out
 
     async def place_order(self, req: OrderRequest) -> Order:

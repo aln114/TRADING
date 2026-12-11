@@ -39,7 +39,7 @@ class PaperBroker:
                 ltp = self._quotes(req.instrument_id).ltp
             except (KeyError, LookupError):
                 ltp = None
-            if ltp is None:
+            if ltp is None or ltp <= 0:  # LTP 0 = untraded option, not a price
                 order = Order(order_id, req, OrderStatus.REJECTED, None, "no price for instrument")
             else:
                 price = ltp + self._slip if req.side is Side.BUY else ltp - self._slip

@@ -12,7 +12,7 @@ import asyncio
 import os
 import secrets
 import sys
-from decimal import Decimal
+from decimal import Decimal, InvalidOperation
 from pathlib import Path
 
 import uvicorn
@@ -28,7 +28,28 @@ from scalper.instruments import InstrumentMaster
 from scalper.timeutil import ist_now
 
 HOST = "127.0.0.1"  # never 0.0.0.0
-DATA_DIR = Path(__file__).resolve().parent.parent / "data"
+# SQLite must not live in a cloud-synced folder (OneDrive locks/corrupts WAL files).
+DATA_DIR = Path(os.environ.get("LOCALAPPDATA") or Path.home() / "AppData" / "Local") / "scalper"
+
+
+def _positive_decimal(text: str) -> Decimal:
+    try:
+        value = Decimal(text)
+    except InvalidOperation:
+        raise argparse.ArgumentTypeError(f"{text!r} is not a number") from None
+    if not value.is_finite() or value <= 0:
+        raise argparse.ArgumentTypeError("must be a finite number above 0")
+    return value
+
+
+def _positive_int(text: str) -> int:
+    try:
+        value = int(text)
+    except ValueError:
+        raise argparse.ArgumentTypeError(f"{text!r} is not a whole number") from None
+    if value < 1:
+        raise argparse.ArgumentTypeError("must be 1 or more")
+    return value
 
 
 def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
@@ -39,17 +60,20 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
     src.add_argument("--xts-url", help="your broker's XTS base URL (real prices, paper fills)")
     p.add_argument("--db", type=Path, help="audit DB path (default data/paper-audit.db or data/demo-audit.db)")
     p.add_argument("--poll", type=float, default=1.0, help="seconds between price refreshes")
-    p.add_argument("--demo-lot-size", type=int, default=65, help="lot size used by the DEMO instrument master")
-    p.add_argument("--max-daily-loss", type=Decimal, default=Decimal("1000"))
-    p.add_argument("--max-lots", type=int, default=1)
+    p.add_argument("--demo-lot-size", type=_positive_int, default=65, help="lot size used by the DEMO instrument master")
+    p.add_argument("--max-daily-loss", type=_positive_decimal, default=Decimal("1000"))
+    p.add_argument("--max-lots", type=_positive_int, default=1, help="max lots per trade")
+    p.add_argument("--max-open-lots", type=_positive_int, default=None,
+                   help="max lots open at once (default: same as --max-lots)")
     p.add_argument("--ui-port", type=int, default=8780, help="only used to print the web UI link")
     return p.parse_args(argv)
 
 
 async def build(args: argparse.Namespace, token: str):
     settings = Settings(engine_token=token, mode=Mode.PAPER, max_daily_loss=args.max_daily_loss,
-                        max_lots_per_trade=args.max_lots)
-    DATA_DIR.mkdir(exist_ok=True)
+                        max_lots_per_trade=args.max_lots, max_open_lots=args.max_open_lots,
+                        enforce_stop_risk_cap=True)
+    DATA_DIR.mkdir(parents=True, exist_ok=True)
     if args.demo:
         from scalper.demo import DemoClock, DemoMarket, demo_instruments
         clock = DemoClock()

@@ -19,3 +19,9 @@ class Settings:
     slippage_ticks: int = 1
     quote_max_age_s: int = 3
     tsl_step: Decimal = Decimal("5")
+    # Open lots across all positions; None means "same as max_lots_per_trade".
+    max_open_lots: int | None = None
+    # Refuse entries whose stop-loss could take the day past max_daily_loss.
+    # Off in the library (the plan's tests trade 2 lots x 14 pts against a 1000 limit);
+    # the engine launcher (python -m scalper) switches it on.
+    enforce_stop_risk_cap: bool = False

@@ -50,6 +50,7 @@ class TradeOut(BaseModel):
     exit: DecimalOut | None
     realized: DecimalOut
     exit_reason: str | None
+    exit_quote_age_s: DecimalOut | None = None
 
     @classmethod
     def from_trade(cls, t) -> "TradeOut":
@@ -58,7 +59,7 @@ class TradeOut(BaseModel):
                    instrument_id=i.instrument_id, strike=i.strike, option_type=i.option_type,
                    expiry=i.expiry, lots=t.lots, lot_size=i.lot_size, entry=t.entry,
                    base_sl=t.base_sl, sl=t.sl, open=t.open, exit=t.exit, realized=t.realized,
-                   exit_reason=t.exit_reason)
+                   exit_reason=t.exit_reason, exit_quote_age_s=t.exit_quote_age_s)
 
 
 class PnlOut(BaseModel):

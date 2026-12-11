@@ -213,3 +213,15 @@ def age_quotes(clock):
     def age(seconds: float) -> None:
         clock.advance(seconds)
     return age
+
+
+def all_routes(app):
+    """Every route, including those inside included routers (newer FastAPI nests them)."""
+    def walk(routes):
+        for r in routes:
+            inner = getattr(r, "original_router", None)
+            if inner is not None:
+                yield from walk(inner.routes)
+            else:
+                yield r
+    return list(walk(app.routes))

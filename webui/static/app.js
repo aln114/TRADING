@@ -8,7 +8,8 @@ const TOKEN_KEY = "scalper.engineToken";
 const MESSAGES = {
   MarketClosed: ["Market is closed. Entries are allowed 09:15 to 15:30 IST, Monday to Friday.", "warn"],
   DailyLossLocked: ["Entries are stopped for today (loss limit or the stop button). Exits still work.", "bad"],
-  TooManyLots: ["Too many lots for one trade. Lower the lots and try again.", "bad"],
+  TooManyLots: ["Lot limit reached (per trade or open at once). Exit a position or lower the lots.", "bad"],
+  LossCapExceeded: ["This stop-loss could lose more than today's remaining loss limit. Use a tighter stop or fewer lots.", "bad"],
   StaleQuote: ["Prices haven't updated for a few seconds, so entries are paused. Exits still work.", "warn"],
   BrokerError: ["The broker refused the order. Nothing was opened.", "bad"],
   InstrumentNotFound: ["That strike isn't in today's instrument list. Pick a closer strike.", "bad"],
@@ -24,6 +25,7 @@ let status = null;
 let lastSpot = null;
 let busy = false;
 let maxLots = 1;
+let exiting = false;
 
 // ---------- money as paise ----------
 function toPaise(s) {
@@ -104,6 +106,8 @@ function renderStatus() {
   $("f-source").textContent = feed.source === "DEMO" ? "Demo (simulated)" : feed.source === "XTS" ? "Broker (live)" : "–";
   $("f-market").textContent = status.market_open ? "Open" : "Closed";
   $("f-lock").textContent = status.locked ? "Stopped for today" : "Allowed";
+  if (feed.running === false) $("f-source").textContent += " (feed stopped)";
+  else if (feed.last_error) $("f-source").textContent += " (feed error)";
   $("f-lock").className = status.locked ? "neg" : "";
   const pnl = toPaise(status.realized);
   $("f-pnl").textContent = fmtPaise(pnl, true);
@@ -174,9 +178,11 @@ function renderOpen(trades) {
     const wrap = document.createElement("div");
     wrap.className = "row-actions";
     const half = button("Exit half", () => exitTrade(t.trade_id, "0.5"));
-    half.disabled = t.lots < 2;
+    half.disabled = t.lots < 2 || exiting;
     half.title = t.lots < 2 ? "Needs at least 2 lots" : "";
-    wrap.append(half, button("Exit", () => exitTrade(t.trade_id, "1")));
+    const full = button("Exit", () => exitTrade(t.trade_id, "1"));
+    full.disabled = exiting;
+    wrap.append(half, full);
     act.append(wrap);
     tr.append(act);
     body.append(tr);
@@ -188,7 +194,7 @@ function renderOpen(trades) {
 function renderClosed(trades) {
   const body = $("closed-rows");
   body.replaceChildren();
-  const whyText = { SL: "Stop hit", MANUAL: "Exited", SQUARE_OFF: "Squared off" };
+  const whyText = { SL: "Stop hit", MANUAL: "Exited", SQUARE_OFF: "Squared off", EXPIRED: "Expired" };
   for (const t of trades.slice().reverse()) {
     const p = toPaise(t.realized);
     const pnl = cell(fmtPaise(p, true), "r num");
@@ -242,10 +248,17 @@ async function buy(optionType) {
 }
 
 async function exitTrade(id, fraction) {
+  if (exiting) return; // one click, one exit
+  exiting = true;
+  document.querySelectorAll("#open-rows button").forEach((b) => { b.disabled = true; });
   const res = await api("POST", `orders/${encodeURIComponent(id)}/exit`, { fraction });
+  exiting = false;
   if (res.ok) {
     const t = res.data;
-    say(t.open ? `Exited half. ${t.lots} lot left.` : `Exited at ₹${fmtPrice(t.exit)}.`, "good");
+    const age = Number(t.exit_quote_age_s);
+    const stale = Number.isFinite(age) && age > 3 ? ` Note: that price was ${age} s old.` : "";
+    say((t.open ? `Exited half. ${t.lots} lot left.` : `Exited at ₹${fmtPrice(t.exit)}.`) + stale,
+      stale ? "warn" : "good");
   } else sayError(res);
   refresh();
 }

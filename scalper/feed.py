@@ -56,7 +56,9 @@ class MarketFeed:
                     except InstrumentNotFound:
                         pass
         if self._om is not None:
-            ids.extend(t.instrument.instrument_id for t in self._om.open_trades())
+            today = self._clock().date()
+            ids.extend(t.instrument.instrument_id for t in self._om.open_trades()
+                       if t.instrument.expiry >= today)
         return list(dict.fromkeys(ids))
 
     async def refresh(self) -> None:
@@ -73,11 +75,19 @@ class MarketFeed:
             open_ids = {t.instrument.instrument_id for t in self._om.open_trades()}
             for iid in open_ids:
                 if iid in fresh:
-                    await self._om.on_tick(fresh[iid])
+                    try:
+                        await self._om.on_tick(fresh[iid])
+                    except Exception as e:  # one failed stop must not stop the feed
+                        self._last_error = type(e).__name__
 
     async def _run(self) -> None:
         while True:
-            await self.refresh()
+            try:
+                await self.refresh()
+            except asyncio.CancelledError:
+                raise
+            except Exception as e:
+                self._last_error = type(e).__name__
             await asyncio.sleep(self._interval)
 
     async def start(self) -> None:
@@ -136,6 +146,7 @@ class MarketFeed:
 
     def status(self) -> dict:
         return {"source": self.name,
+                "running": self._task is not None and not self._task.done(),
                 "last_update": self._last_update.isoformat() if self._last_update else None,
                 "last_error": self._last_error}
 

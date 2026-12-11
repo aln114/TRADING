@@ -48,7 +48,7 @@ powershell -ExecutionPolicy Bypass -File .\start-paper.ps1 -XtsUrl https://<your
 Each script opens the dashboard service in a second window and runs the engine in the current one. The engine prints something like:
 
 ```
-Engine: http://127.0.0.1:8765  mode=PAPER  prices=DEMO  audit=...\data\demo-audit.db
+Engine: http://127.0.0.1:8765  mode=PAPER  prices=DEMO  audit=C:\Users\<you>\AppData\Local\scalper\demo-audit.db
 Engine token (shown once): 3vX...
 Web UI (start it with: python -m webui): http://127.0.0.1:8780/#token=3vX...
 ```
@@ -64,7 +64,17 @@ python -m scalper --demo                       # or: python -m scalper --xts-url
 python -m webui
 ```
 
-Useful engine options: `--port 8765`, `--max-daily-loss 1000`, `--max-lots 1`, `--poll 1.0`, `--db <path>`.
+Useful engine options: `--port 8765`, `--max-daily-loss 1000`, `--max-lots 1` (per trade), `--max-open-lots` (default: same as `--max-lots`), `--poll 1.0`, `--db <path>`.
+
+The audit databases live in `%LOCALAPPDATA%\scalper\` (`paper-audit.db` and `demo-audit.db`), not in this OneDrive folder, because SQLite files in a cloud-synced folder can get locked or corrupted.
+
+**Risk rules the engine enforces (not just the screen):**
+- Entries only 09:15–15:30 IST, Monday to Friday.
+- At most `--max-lots` per trade and `--max-open-lots` open at once.
+- **Loss cap:** an entry is refused (`LossCapExceeded`) if its stop-loss, plus the stops of positions already open, could take today's loss past `--max-daily-loss`. Example: 1 lot of 65 with a 15-point stop risks ₹975, which is allowed under ₹1000; a 16-point stop (₹1040) is refused. A price that gaps through the stop can still lose more than the stop; the daily lock then blocks further entries.
+- After the daily loss is reached, or after **Stop trading today**, entries stay blocked for the rest of the day, even across a restart.
+- Prices older than 3 seconds block new entries. Exits are always allowed, and the age of the price an exit filled at is recorded in the audit log and shown on screen.
+- A position whose expiry has passed is settled automatically and logged as `EXPIRED`.
 
 In demo mode outside market hours, the engine replays a simulated session clock so you can still practise. It says so when it starts, and the dashboard shows "Demo (simulated)".
 
@@ -92,7 +102,7 @@ Send prices as strings (`"15"`, not `15.5`). The API refuses JSON decimals so no
 | `POST /kill` | Close everything **and** block new entries for the rest of the day |
 | `GET /positions`, `/trades`, `/pnl`, `/status`, `/market` | Read state |
 
-Errors come back as `{"error": "<Name>"}`: 409 for `MarketClosed`, `DailyLossLocked`, `TooManyLots` and `StaleQuote`; 502 for `BrokerError`; 404 for an unknown trade.
+Errors come back as `{"error": "<Name>"}`: 409 for `MarketClosed`, `DailyLossLocked`, `TooManyLots`, `LossCapExceeded` and `StaleQuote`; 502 for `BrokerError`; 404 for an unknown trade.
 
 ## Run the tests
 
@@ -101,7 +111,7 @@ Errors come back as `{"error": "<Name>"}`: 409 for `MarketClosed`, `DailyLossLoc
 pytest -v
 ```
 
-Expected: **61 passed**, made up of the plan's 44 tests plus 17 extra ones. The extra tests are in the files named `test_extra_*.py`; they cover concurrent double-clicks, the loss lock surviving a restart, the kill switch, the price feed, the dashboard's security, and every route needing the token. The tests use a fake clock, an in-memory keyring and a fake broker. They never touch the network or your real Windows credentials.
+Expected: **86 passed**, made up of the plan's 44 tests plus 42 extra ones. The extra tests are in the files named `test_extra_*.py`; they cover concurrent double-clicks, the loss lock surviving a restart, the kill switch, the loss cap, the price feed surviving errors, future-dated and zero prices, audit write failures, expired positions, the dashboard's security, and every route needing the token. The tests use a fake clock, an in-memory keyring and a fake broker. They never touch the network or your real Windows credentials.
 
 ## Daily paper-trading routine (4 weeks)
 
@@ -111,13 +121,13 @@ Expected: **61 passed**, made up of the plan's 44 tests plus 17 extra ones. The 
    - "Prices haven't updated" warnings: entries pause, but exits must still work;
    - the daily loss lock: after −₹1000 (or your `--max-daily-loss`), entries stop until tomorrow.
 3. **15:30 IST:** square off anything still open, then stop the engine with Ctrl+C.
-4. **Each evening:** compare what you expected with the audit log. Every event is a row in `data\paper-audit.db`:
+4. **Each evening:** compare what you expected with the audit log. Every event is a row in `%LOCALAPPDATA%\scalper\paper-audit.db`:
 
    ```powershell
-   python -c "from scalper.audit import AuditLog; [print(e) for e in AuditLog('data/paper-audit.db').events_with_ts()]"
+   python -c "import os; from scalper.audit import AuditLog; [print(e) for e in AuditLog(os.path.expandvars(r'%LOCALAPPDATA%\scalper\paper-audit.db')).events_with_ts()]"
    ```
 
-   Check each ENTRY, SL_SET, EXIT, REJECTED and LOCKED row. Do the fill prices, stops and P&L match what you saw? Write down every mismatch, turn it into a failing test, and then fix it.
+   Check each ENTRY, SL_SET, EXIT, REJECTED and LOCKED row. Do the fill prices, stops and P&L match what you saw? An EXIT with a `quote_age_s` above 3 filled at an old price; note it. Write down every mismatch, turn it into a failing test, and then fix it.
 5. **Restart test (once a week):** with a position open, close the engine window, start it again, and confirm it prints `Restored 1 open position(s)` with the same stop.
 
 Go on to Phase 4 or 5 only after **4 weeks with zero mismatches**. Live trading (Phase 5) needs a separate plan.
