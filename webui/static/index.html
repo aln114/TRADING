@@ -1,0 +1,114 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Scalper desk (paper)</title>
+<link rel="stylesheet" href="/static/style.css">
+<script src="/static/app.js" defer></script>
+</head>
+<body>
+<header class="strip">
+  <span class="stamp" title="Orders are simulated. No real money is used.">Paper</span>
+  <dl class="facts">
+    <div><dt>Prices</dt><dd id="f-source">–</dd></div>
+    <div><dt>Market</dt><dd id="f-market">–</dd></div>
+    <div><dt>Time (IST)</dt><dd id="f-time">–</dd></div>
+    <div><dt>Day P&amp;L</dt><dd id="f-pnl" class="num">–</dd></div>
+    <div><dt>Entries</dt><dd id="f-lock">–</dd></div>
+  </dl>
+</header>
+
+<main>
+  <section id="connect" class="connect" hidden>
+    <h1>Connect to the engine</h1>
+    <p>Start the engine with <code>python -m scalper --demo</code> (or <code>--xts-url</code>) and open the link it prints. Or paste the engine token here.</p>
+    <form id="connect-form" autocomplete="off">
+      <label for="token">Engine token</label>
+      <input id="token" type="password" spellcheck="false" required>
+      <button type="submit" class="btn">Connect</button>
+    </form>
+    <p id="connect-error" class="msg msg-bad" role="alert"></p>
+  </section>
+
+  <div id="desk" hidden>
+    <section class="quote" aria-label="NIFTY spot">
+      <p class="spot-label">NIFTY 50</p>
+      <p id="spot" class="spot num">–</p>
+      <p class="spot-sub"><span>ATM <b id="atm" class="num">–</b></span><span>Expiry <b id="expiry">–</b></span><span id="age" class="age"></span></p>
+    </section>
+
+    <section class="ticket" aria-label="Order ticket">
+      <fieldset class="strikes">
+        <legend>Strike</legend>
+        <label><input type="radio" name="offset" value="2"><span>2 ITM</span></label>
+        <label><input type="radio" name="offset" value="1"><span>1 ITM</span></label>
+        <label><input type="radio" name="offset" value="0" checked><span>ATM</span></label>
+        <label><input type="radio" name="offset" value="-1"><span>1 OTM</span></label>
+        <label><input type="radio" name="offset" value="-2"><span>2 OTM</span></label>
+      </fieldset>
+      <div class="field">
+        <label for="lots">Lots</label>
+        <div class="stepper">
+          <button type="button" id="lots-down" aria-label="One lot fewer">−</button>
+          <input id="lots" class="num" type="number" min="1" max="1" value="1" inputmode="numeric">
+          <button type="button" id="lots-up" aria-label="One lot more">+</button>
+        </div>
+        <small id="lots-hint"></small>
+      </div>
+      <div class="field">
+        <label for="sl">Stop-loss (points below entry)</label>
+        <input id="sl" class="num" type="text" value="15" inputmode="decimal">
+        <small>Trails up 5 points for every 5 points of profit.</small>
+      </div>
+      <div class="buys">
+        <button type="button" id="buy-ce" class="buy buy-ce" disabled>
+          <span class="buy-verb">BUY CALL</span>
+          <span class="buy-what"><span id="ce-name">–</span><span id="ce-ltp" class="num">–</span></span>
+        </button>
+        <button type="button" id="buy-pe" class="buy buy-pe" disabled>
+          <span class="buy-verb">BUY PUT</span>
+          <span class="buy-what"><span id="pe-name">–</span><span id="pe-ltp" class="num">–</span></span>
+        </button>
+      </div>
+      <p id="msg" class="msg" role="status" aria-live="polite"></p>
+    </section>
+
+    <section class="book" aria-labelledby="h-open">
+      <div class="book-head">
+        <h2 id="h-open">Open positions</h2>
+        <div class="book-actions">
+          <button type="button" id="square-off" class="btn">Square off all</button>
+          <button type="button" id="kill" class="btn btn-danger">Stop trading today</button>
+        </div>
+      </div>
+      <table>
+        <thead><tr><th>Contract</th><th class="r">Lots</th><th class="r">Entry</th><th class="r">Last</th><th class="r">Stop</th><th class="r">P&amp;L</th><th><span class="sr">Actions</span></th></tr></thead>
+        <tbody id="open-rows"></tbody>
+      </table>
+      <p id="open-empty" class="empty">No open positions. Pick a strike and press BUY CALL or BUY PUT.</p>
+    </section>
+
+    <section class="book" aria-labelledby="h-closed">
+      <h2 id="h-closed">Closed today</h2>
+      <table>
+        <thead><tr><th>Contract</th><th class="r">Entry</th><th class="r">Exit</th><th>Why</th><th class="r">P&amp;L</th></tr></thead>
+        <tbody id="closed-rows"></tbody>
+      </table>
+      <p id="closed-empty" class="empty">Closed trades appear here with their result.</p>
+    </section>
+  </div>
+</main>
+
+<dialog id="confirm-kill">
+  <form method="dialog">
+    <h2>Stop trading for today?</h2>
+    <p>Every open position is squared off at the market, and new entries stay blocked until tomorrow. This can't be undone today.</p>
+    <div class="dialog-actions">
+      <button value="cancel" class="btn">Keep trading</button>
+      <button value="ok" class="btn btn-danger">Square off and stop</button>
+    </div>
+  </form>
+</dialog>
+</body>
+</html>
