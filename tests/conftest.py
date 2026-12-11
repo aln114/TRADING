@@ -63,10 +63,10 @@ class MockXts:
             if request.headers.get("authorization") != "mtok":
                 return httpx.Response(401, json={"type": "error"})
             body = json.loads(request.content)
-            iid = body["instruments"][0]["exchangeInstrumentID"]
-            quote = '{"ExchangeInstrumentID": %d, "Touchline": {"LastTradedPrice": 101.35}}' % iid
+            quotes = ['{"ExchangeInstrumentID": %d, "Touchline": {"LastTradedPrice": 101.35}}'
+                      % ins["exchangeInstrumentID"] for ins in body["instruments"]]
             return httpx.Response(200, text='{"type": "success", "result": {"listQuotes": [%s]}}'
-                                  % json.dumps(quote))
+                                  % ", ".join(json.dumps(q) for q in quotes))
         return httpx.Response(404)
 
 

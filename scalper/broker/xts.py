@@ -29,6 +29,7 @@ SEGMENT_NSECM = 1  # cash/index segment
 SEGMENT_NSEFO = 2  # F&O segment
 NIFTY_INDEX_ID = 26000  # TODO(verify with broker docs): NIFTY 50 index id in NSECM
 TOUCHLINE = 1501  # xtsMessageCode for top-of-book quotes
+QUOTE_BATCH = 50  # TODO(verify with broker docs): max instruments per quotes request and rate limit
 XTS_EPOCH = datetime(1980, 1, 1, tzinfo=IST)  # TODO(verify with broker docs): LastUpdateTime epoch
 
 # Master columns for options (docs: ExchangeSegment|ExchangeInstrumentID|InstrumentType|
@@ -141,25 +142,48 @@ class XtsClient:
             raise BrokerError("instrument master was not text")
         return parse_master(result)
 
-    async def get_quote(self, instrument_id: int, exchange_segment: int = SEGMENT_NSEFO) -> Quote:
-        data = await self._post(f"{self._md}/instruments/quotes", {
-            "instruments": [{"exchangeSegment": exchange_segment, "exchangeInstrumentID": instrument_id}],
-            "xtsMessageCode": TOUCHLINE,
-            "publishFormat": "JSON",
-        }, token=self._md_token())
+    def _parse_quote(self, raw: object, instrument_id: int | None = None) -> Quote:
         try:
             # TODO(verify with broker docs): listQuotes holds JSON strings with a Touchline object.
-            raw = data["result"]["listQuotes"][0]
             q = _parse_json(raw) if isinstance(raw, str) else raw
+            iid = int(q.get("ExchangeInstrumentID", instrument_id))
             ltp = q["Touchline"]["LastTradedPrice"]
             ltp = ltp if isinstance(ltp, Decimal) else Decimal(str(int(ltp)))
             ts = self._clock()
             upd = q["Touchline"].get("LastUpdateTime")
             if isinstance(upd, (int, Decimal)) and upd > 0:
                 ts = (XTS_EPOCH + timedelta(seconds=int(upd))).astimezone(ts.tzinfo or IST)
-        except (KeyError, IndexError, TypeError, ValueError, InvalidOperation):
+        except (KeyError, IndexError, TypeError, ValueError, InvalidOperation, AttributeError):
             raise BrokerError("unexpected quote format") from None
-        return Quote(instrument_id=instrument_id, ltp=ltp, ts=ts)
+        return Quote(instrument_id=iid, ltp=ltp, ts=ts)
+
+    async def _quotes_request(self, ids: list[int], exchange_segment: int) -> list:
+        data = await self._post(f"{self._md}/instruments/quotes", {
+            "instruments": [{"exchangeSegment": exchange_segment, "exchangeInstrumentID": i} for i in ids],
+            "xtsMessageCode": TOUCHLINE,
+            "publishFormat": "JSON",
+        }, token=self._md_token())
+        try:
+            return list(data["result"]["listQuotes"])
+        except (KeyError, TypeError):
+            raise BrokerError("unexpected quote format") from None
+
+    async def get_quote(self, instrument_id: int, exchange_segment: int = SEGMENT_NSEFO) -> Quote:
+        raw = await self._quotes_request([instrument_id], exchange_segment)
+        if not raw:
+            raise BrokerError("no quote returned")
+        return self._parse_quote(raw[0], instrument_id)
+
+    async def get_quotes(self, instrument_ids: list[int],
+                         exchange_segment: int = SEGMENT_NSEFO) -> dict[int, Quote]:
+        """Many quotes in as few requests as possible (chunks of QUOTE_BATCH)."""
+        out: dict[int, Quote] = {}
+        ids = list(dict.fromkeys(instrument_ids))
+        for n in range(0, len(ids), QUOTE_BATCH):
+            for raw in await self._quotes_request(ids[n:n + QUOTE_BATCH], exchange_segment):
+                q = self._parse_quote(raw)
+                out[q.instrument_id] = q
+        return out
 
     async def place_order(self, req: OrderRequest) -> Order:
         raise LiveTradingDisabled("Live trading is Phase 5")
